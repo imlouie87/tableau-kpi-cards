@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configure KPI Cards</title>
+<script src="./lib/tableau.extensions.1.latest.min.js"></script>
+<style>
+  :root{
+    --ink:#1B2227; --slate:#67747E; --hair:#D9DFE3; --sel:#0F4C81;
+    --good:#17806D; --warn:#B8730B; --bad:#BE3A2B;
+    --ui:"Benton Sans","Segoe UI",-apple-system,BlinkMacSystemFont,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:var(--ui);color:var(--ink);background:#fff;
+       display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+
+  .tabs{display:flex;border-bottom:1px solid var(--hair);background:#F7F9FA;flex:0 0 auto}
+  .tab{font:inherit;font-size:12px;font-weight:600;padding:10px 15px;background:none;border:none;
+       border-bottom:2px solid transparent;color:var(--slate);cursor:pointer}
+  .tab[aria-selected="true"]{color:var(--sel);border-bottom-color:var(--sel);background:#fff}
+
+  .body{flex:1 1 auto;overflow:auto;padding:14px 16px}
+  .pane{display:none} .pane.on{display:block}
+
+  .fld{margin-bottom:13px}
+  .fld label{display:block;font-size:11px;font-weight:600;color:var(--slate);margin-bottom:4px}
+  select,input[type=text],input[type=number]{width:100%;font:inherit;font-size:12.5px;padding:6px 8px;
+       border:1px solid #BFC8CE;border-radius:2px;background:#fff;color:var(--ink)}
+  input:disabled,select:disabled{background:#F2F5F6;color:#9AA6AE;border-color:#DCE2E6}
+  .row{display:flex;gap:9px}
+  .row .fld{flex:1}
+  .chk{display:flex;align-items:center;gap:7px;font-size:12.5px;margin-bottom:9px}
+  .chk label{font-weight:500;font-size:12.5px}
+  .swatch{width:10px;height:10px;border-radius:1px;display:inline-block;margin-right:5px;vertical-align:-1px}
+  .hint{font-size:11px;color:var(--slate);line-height:1.45;margin:0 0 12px}
+  .sect{font-size:10px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:var(--slate);
+        margin:18px 0 9px;padding-top:13px;border-top:1px solid var(--hair)}
+  .sect:first-child{margin-top:0;padding-top:0;border-top:none}
+
+  table.ov{width:100%;border-collapse:collapse;font-size:12px}
+  table.ov th{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--slate);
+              text-align:left;font-weight:700;padding:0 6px 6px 0}
+  table.ov td{padding:3px 6px 3px 0;border-top:1px solid #EDF0F2;vertical-align:middle}
+  table.ov td:first-child{font-weight:600;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+  table.ov input[type=number]{padding:4px 6px;font-size:12px;font-variant-numeric:tabular-nums}
+  table.ov select{padding:3px 4px;font-size:11.5px}
+  .orphan td:first-child{color:var(--slate);font-style:italic}
+  .linkbtn{background:none;border:none;color:var(--sel);font:inherit;font-size:11.5px;font-weight:600;
+           cursor:pointer;padding:0;text-decoration:underline}
+
+  .foot{flex:0 0 auto;padding:11px 16px;border-top:1px solid var(--hair);display:flex;
+        justify-content:flex-end;gap:8px;background:#F7F9FA;align-items:center}
+  .err{margin-right:auto;color:var(--bad);font-size:11.5px}
+  .btn{font:inherit;font-size:12.5px;padding:6px 15px;border-radius:2px;cursor:pointer;
+       border:1px solid #BFC8CE;background:#fff}
+  .btn.primary{background:var(--sel);border-color:var(--sel);color:#fff;font-weight:600}
+  .btn:disabled{opacity:.5;cursor:default}
+</style>
+</head>
+<body>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true"  data-pane="0">Data</button>
+    <button class="tab" role="tab" aria-selected="false" data-pane="1">Thresholds</button>
+    <button class="tab" role="tab" aria-selected="false" data-pane="2">Display</button>
+    <button class="tab" role="tab" aria-selected="false" data-pane="3">Interaction</button>
+  </div>
+
+  <div class="body">
+    <!-- DATA -->
+    <div class="pane on" id="p0">
+      <div class="fld"><label for="worksheet">Source worksheet</label><select id="worksheet"></select></div>
+      <div class="row">
+        <div class="fld"><label for="measure">Measure</label><select id="measure"></select></div>
+        <div class="fld"><label for="agg">Aggregation</label>
+          <select id="agg">
+            <option value="median">Median</option><option value="avg">Average</option>
+            <option value="sum">Sum</option><option value="min">Minimum</option>
+            <option value="max">Maximum</option><option value="last">Latest value</option>
+          </select></div>
+      </div>
+      <div class="row">
+        <div class="fld"><label for="category">Split by</label><select id="category"></select></div>
+        <div class="fld"><label for="maxCards">Max cards</label><input type="number" id="maxCards" min="1" max="40"></div>
+      </div>
+      <div class="row">
+        <div class="fld"><label for="dateField">Trend date</label><select id="dateField"></select></div>
+        <div class="fld"><label for="comparePeriods">Compare to prior N periods</label>
+          <input type="number" id="comparePeriods" min="1" max="52"></div>
+      </div>
+      <div class="chk"><input type="checkbox" id="hideNull"><label for="hideNull">Hide members with no data</label></div>
+      <p class="hint">Aggregation applies within each member. With a trend date set, the card shows the
+        latest period and compares it against the average of the prior N.</p>
+    </div>
+
+    <!-- THRESHOLDS -->
+    <div class="pane" id="p1">
+      <div class="sect">Default bands</div>
+      <p class="hint">Applied to every card unless overridden below.</p>
+      <div class="row">
+        <div class="fld"><label for="dDir">Direction</label>
+          <select id="dDir"><option value="lower">Lower is better</option><option value="higher">Higher is better</option></select></div>
+        <div class="fld"><label for="dGood"><span class="swatch" style="background:var(--good)"></span>Good</label>
+          <input type="number" id="dGood" step="any"></div>
+        <div class="fld"><label for="dWarn"><span class="swatch" style="background:var(--warn)"></span>At risk</label>
+          <input type="number" id="dWarn" step="any"></div>
+      </div>
+
+      <div class="sect">Per-member overrides</div>
+      <table class="ov">
+        <thead><tr>
+          <th>Member</th><th style="width:58px">Custom</th><th style="width:88px">Direction</th>
+          <th style="width:76px">Good</th><th style="width:76px">At risk</th>
+        </tr></thead>
+        <tbody id="ovBody"><tr><td colspan="5" class="hint" style="padding:10px 0">Choose a Split by field to list members.</td></tr></tbody>
+      </table>
+      <div style="margin-top:10px;display:flex;gap:16px;flex-wrap:wrap">
+        <button class="linkbtn" id="seedAll">Copy defaults into all rows</button>
+        <button class="linkbtn" id="clearAll">Clear all overrides</button>
+      </div>
+      <p class="hint" style="margin-top:12px">Members hidden by the current dashboard filters are listed
+        as <em>not in view</em>. Their thresholds are kept, not deleted.</p>
+    </div>
+
+    <!-- DISPLAY -->
+    <div class="pane" id="p2">
+      <div class="row">
+        <div class="fld"><label for="format">Number format</label>
+          <select id="format"><option value="number">Number</option><option value="currency">Currency</option>
+            <option value="percent">Percent</option><option value="abbrev">Abbreviated (1.2M)</option></select></div>
+        <div class="fld"><label for="decimals">Decimals</label>
+          <select id="decimals"><option>0</option><option>1</option><option>2</option></select></div>
+        <div class="fld"><label for="unit">Unit label</label><input type="text" id="unit" placeholder="days"></div>
+      </div>
+      <div class="row">
+        <div class="fld"><label for="density">Density</label>
+          <select id="density"><option value="standard">Standard</option><option value="compact">Compact</option></select></div>
+        <div class="fld"><label for="sort">Sort cards by</label>
+          <select id="sort"><option value="worst">Worst band first</option><option value="alpha">Name A–Z</option>
+            <option value="value">Value, high to low</option><option value="source">Worksheet order</option></select></div>
+      </div>
+      <div class="chk"><input type="checkbox" id="showSpark"><label for="showSpark">Show sparkline</label></div>
+      <div class="chk"><input type="checkbox" id="showTarget"><label for="showTarget">Show target under the value</label></div>
+      <div class="chk"><input type="checkbox" id="showRail"><label for="showRail">Show threshold rail</label></div>
+      <div class="chk"><input type="checkbox" id="showBadge"><label for="showBadge">Mark cards using custom thresholds</label></div>
+      <div class="chk"><input type="checkbox" id="colorVal"><label for="colorVal">Color the value by band</label></div>
+    </div>
+
+    <!-- INTERACTION -->
+    <div class="pane" id="p3">
+      <div class="chk"><input type="checkbox" id="clickFilter"><label for="clickFilter">Clicking a card filters the dashboard</label></div>
+      <p class="hint">The filter is applied to every worksheet that carries the Split by field.
+        Clicking the same card again clears it. Requires a Split by field.</p>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span class="err" id="err"></span>
+    <button class="btn" id="cancel">Cancel</button>
+    <button class="btn primary" id="save">Save</button>
+  </div>
+
+<script>
+"use strict";
+
+const SETTINGS_KEY = "kpiCardsConfig";
+const $ = id => document.getElementById(id);
+
+let cfg = {};
+let members = [];          // members currently present in the data
+let dashboard = null;
+
+/* ---------- boot ---------- */
+
+tableau.extensions.initializeDialogAsync().then(payload => {
+  cfg = JSON.parse(payload || "{}");
+  cfg.overrides = cfg.overrides || {};
+  cfg.defaults = cfg.defaults || { dir: "lower", good: 7, warn: 14 };
+  dashboard = tableau.extensions.dashboardContent.dashboard;
+
+  fillWorksheets();
+  bindFields();
+  $("worksheet").addEventListener("change", () => loadColumns(true));
+  $("category").addEventListener("change", () => loadMembers());
+  return loadColumns(false);
+}).catch(e => showError(e.message));
+
+/* ---------- field pickers ---------- */
+
+function fillWorksheets() {
+  $("worksheet").innerHTML = dashboard.worksheets
+    .map(w => `<option ${w.name === cfg.worksheet ? "selected" : ""}>${esc(w.name)}</option>`).join("");
+}
+
+function sheet() {
+  return dashboard.worksheets.find(w => w.name === $("worksheet").value);
+}
+
+async function loadColumns(reset) {
+  const ws = sheet();
+  if (!ws) return;
+  let cols = [];
+  try {
+    cols = await ws.getSummaryColumnsInfoAsync();
+  } catch {
+    // Older API versions: fall back to one page of summary data.
+    const reader = await ws.getSummaryDataReaderAsync(1, { ignoreSelection: true });
+    cols = (await reader.getPageAsync(0)).columns;
+    await reader.releaseAsync();
+  }
+
+  const isNum = c => c.dataType === "float" || c.dataType === "int";
+  const isDate = c => c.dataType === "date" || c.dataType === "date-time";
+
+  opts("measure", cols.filter(isNum), reset ? "" : cfg.measure, false);
+  opts("category", cols.filter(c => !isNum(c)), reset ? "" : cfg.category, true);
+  opts("dateField", cols.filter(isDate), reset ? "" : cfg.dateField, true);
+
+  await loadMembers();
+}
+
+function opts(id, cols, current, allowNone) {
+  const none = allowNone ? `<option value="">None</option>` : "";
+  $(id).innerHTML = none + cols
+    .map(c => `<option value="${esc(c.fieldName)}" ${c.fieldName === current ? "selected" : ""}>${esc(c.fieldName)}</option>`)
+    .join("");
+}
+
+/* ---------- member list for overrides ---------- */
+
+async function loadMembers() {
+  const field = $("category").value;
+  members = [];
+  if (!field) { renderOverrides(); return; }
+  try {
+    const ws = sheet();
+    const reader = await ws.getSummaryDataReaderAsync(undefined, { ignoreSelection: true });
+    const seen = new Set();
+    try {
+      for (let p = 0; p < reader.pageCount; p++) {
+        const page = await reader.getPageAsync(p);
+        const col = page.columns.find(c => c.fieldName === field);
+        if (!col) break;
+        page.data.forEach(r => seen.add(String(r[col.index].formattedValue)));
+      }
+    } finally { await reader.releaseAsync(); }
+    members = [...seen].sort((a, b) => a.localeCompare(b));
+  } catch (e) {
+    showError("Could not list members: " + e.message);
+  }
+  renderOverrides();
+}
+
+/* Members in view plus any orphaned overrides, so nothing is silently lost. */
+function renderOverrides() {
+  const orphans = Object.keys(cfg.overrides).filter(k => !members.includes(k));
+  const rows = [...members.map(m => ({ m, live: true })), ...orphans.map(m => ({ m, live: false }))];
+
+  if (!rows.length) {
+    $("ovBody").innerHTML =
+      `<tr><td colspan="5" class="hint" style="padding:10px 0">Choose a Split by field to list members.</td></tr>`;
+    return;
+  }
+
+  $("ovBody").innerHTML = rows.map(({ m, live }) => {
+    const o = cfg.overrides[m];
+    const on = !!o;
+    const d = cfg.defaults;
+    return `<tr class="${live ? "" : "orphan"}" data-member="${esc(m)}">
+      <td title="${esc(m)}">${esc(m)}${live ? "" : " — not in view"}</td>
+      <td><input type="checkbox" class="ovOn" ${on ? "checked" : ""}></td>
+      <td><select class="ovDir" ${on ? "" : "disabled"}>
+        <option value="lower"  ${(o?.dir || d.dir) === "lower" ? "selected" : ""}>Lower</option>
+        <option value="higher" ${(o?.dir || d.dir) === "higher" ? "selected" : ""}>Higher</option></select></td>
+      <td><input type="number" step="any" class="ovGood" value="${o ? o.good : d.good}" ${on ? "" : "disabled"}></td>
+      <td><input type="number" step="any" class="ovWarn" value="${o ? o.warn : d.warn}" ${on ? "" : "disabled"}></td>
+    </tr>`;
+  }).join("");
+
+  $("ovBody").querySelectorAll("tr[data-member]").forEach(tr => {
+    const box = tr.querySelector(".ovOn");
+    if (!box) return;
+    box.addEventListener("change", () => {
+      const on = box.checked;
+      tr.querySelectorAll(".ovDir,.ovGood,.ovWarn").forEach(el => el.disabled = !on);
+      if (on) {
+        tr.querySelector(".ovDir").value = cfg.defaults.dir;
+        tr.querySelector(".ovGood").value = cfg.defaults.good;
+        tr.querySelector(".ovWarn").value = cfg.defaults.warn;
+      }
+    });
+  });
+}
+
+$("seedAll").addEventListener("click", () => {
+  readDefaults();
+  $("ovBody").querySelectorAll("tr[data-member]").forEach(tr => {
+    const box = tr.querySelector(".ovOn");
+    if (!box) return;
+    box.checked = true;
+    tr.querySelectorAll(".ovDir,.ovGood,.ovWarn").forEach(el => el.disabled = false);
+    tr.querySelector(".ovDir").value = cfg.defaults.dir;
+    tr.querySelector(".ovGood").value = cfg.defaults.good;
+    tr.querySelector(".ovWarn").value = cfg.defaults.warn;
+  });
+});
+
+$("clearAll").addEventListener("click", () => {
+  $("ovBody").querySelectorAll("tr[data-member]").forEach(tr => {
+    const box = tr.querySelector(".ovOn");
+    if (!box) return;
+    box.checked = false;
+    tr.querySelectorAll(".ovDir,.ovGood,.ovWarn").forEach(el => el.disabled = true);
+  });
+});
+
+/* ---------- form <-> config ---------- */
+
+const TEXT = ["agg", "format", "density", "sort", "unit"];
+const NUMS = ["decimals", "maxCards", "comparePeriods"];
+const BOOL = ["hideNull", "showSpark", "showTarget", "showRail", "showBadge", "colorVal", "clickFilter"];
+
+function bindFields() {
+  TEXT.forEach(k => { if (cfg[k] !== undefined) $(k).value = cfg[k]; });
+  NUMS.forEach(k => { if (cfg[k] !== undefined) $(k).value = cfg[k]; });
+  BOOL.forEach(k => { $(k).checked = !!cfg[k]; });
+  $("dDir").value  = cfg.defaults.dir;
+  $("dGood").value = cfg.defaults.good;
+  $("dWarn").value = cfg.defaults.warn;
+}
+
+function readDefaults() {
+  cfg.defaults = { dir: $("dDir").value, good: num($("dGood").value), warn: num($("dWarn").value) };
+}
+
+function collect() {
+  readDefaults();
+  TEXT.forEach(k => cfg[k] = $(k).value);
+  NUMS.forEach(k => cfg[k] = num($(k).value));
+  BOOL.forEach(k => cfg[k] = $(k).checked);
+  cfg.worksheet = $("worksheet").value;
+  cfg.measure   = $("measure").value;
+  cfg.category  = $("category").value;
+  cfg.dateField = $("dateField").value;
+
+  const ov = {};
+  $("ovBody").querySelectorAll("tr[data-member]").forEach(tr => {
+    const box = tr.querySelector(".ovOn");
+    if (!box || !box.checked) return;
+    ov[tr.dataset.member] = {
+      dir:  tr.querySelector(".ovDir").value,
+      good: num(tr.querySelector(".ovGood").value),
+      warn: num(tr.querySelector(".ovWarn").value)
+    };
+  });
+  cfg.overrides = ov;
+  return cfg;
+}
+
+function validate() {
+  if (!cfg.measure) return "Pick a measure.";
+  const bad = [["Default", cfg.defaults], ...Object.entries(cfg.overrides)]
+    .find(([, b]) => !Number.isFinite(b.good) || !Number.isFinite(b.warn) ||
+      (b.dir === "lower" ? b.good > b.warn : b.good < b.warn));
+  if (bad) return `${bad[0]} bands are out of order — with "lower is better", Good must be below At risk.`;
+  if (cfg.clickFilter && !cfg.category) return "Click-to-filter needs a Split by field.";
+  return "";
+}
+
+/* ---------- save ---------- */
+
+$("save").addEventListener("click", async () => {
+  collect();
+  const problem = validate();
+  if (problem) return showError(problem);
+  try {
+    tableau.extensions.settings.set(SETTINGS_KEY, JSON.stringify(cfg));
+    await tableau.extensions.settings.saveAsync();   // must resolve before the parent re-reads
+    tableau.extensions.ui.closeDialog(JSON.stringify(cfg));
+  } catch (e) {
+    showError("Save failed: " + e.message);
+  }
+});
+
+$("cancel").addEventListener("click", () => tableau.extensions.ui.closeDialog(""));
+
+/* ---------- misc ---------- */
+
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(x => x.setAttribute("aria-selected", "false"));
+  t.setAttribute("aria-selected", "true");
+  document.querySelectorAll(".pane").forEach((p, i) => p.classList.toggle("on", i === +t.dataset.pane));
+}));
+
+function num(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : NaN; }
+function showError(m) { $("err").textContent = m || ""; }
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+</script>
+</body>
+</html>

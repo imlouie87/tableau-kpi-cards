@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KPI Cards</title>
+<script src="./lib/tableau.extensions.1.latest.min.js"></script>
+<style>
+  :root{
+    --card:#FFFFFF; --ink:#1B2227; --slate:#67747E; --hair:#D9DFE3;
+    --good:#17806D; --warn:#B8730B; --bad:#BE3A2B; --sel:#0F4C81;
+    --ui:"Benton Sans","Segoe UI",-apple-system,BlinkMacSystemFont,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;padding:8px;background:transparent;font-family:var(--ui);color:var(--ink);
+       -webkit-font-smoothing:antialiased;overflow:auto}
+
+  .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(186px,1fr))}
+  .grid.compact{gap:7px;grid-template-columns:repeat(auto-fit,minmax(148px,1fr))}
+
+  .kpi{position:relative;background:var(--card);border:1px solid var(--hair);border-radius:2px;
+       padding:12px 13px 11px 17px;cursor:pointer;text-align:left;font-family:inherit;display:block;width:100%;
+       transition:box-shadow .13s ease,border-color .13s ease,transform .13s ease}
+  .kpi:hover{box-shadow:0 2px 8px rgba(27,34,39,.10);transform:translateY(-1px)}
+  .kpi:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+  .kpi[aria-pressed="true"]{border-color:var(--sel);box-shadow:inset 0 0 0 1px var(--sel)}
+  .kpi.static{cursor:default}
+  .kpi.static:hover{box-shadow:none;transform:none}
+
+  .rail{position:absolute;left:0;top:8px;bottom:8px;width:5px;background:#EDF0F2;border-radius:3px;overflow:hidden}
+  .rail span{position:absolute;left:0;right:0;display:block}
+  .rail .fill{background:currentColor;opacity:.20;bottom:0}
+  .rail .edge{height:1px;background:#fff;opacity:.95}
+  .rail .tick{height:2.5px;background:currentColor;box-shadow:0 0 0 1px #fff}
+
+  .kpi-label{font-size:11px;font-weight:600;color:var(--slate);letter-spacing:.03em;
+             text-transform:uppercase;display:flex;align-items:center;gap:6px}
+  .cust{font-size:8.5px;font-weight:700;letter-spacing:.06em;color:var(--sel);
+        border:1px solid #C6D9EA;background:#EAF1F8;border-radius:2px;padding:1px 4px}
+  .kpi-value{font-size:clamp(22px,4.2vw,33px);font-weight:700;line-height:1.04;letter-spacing:-.025em;
+             font-variant-numeric:tabular-nums;margin:5px 0 1px}
+  .kpi-unit{font-size:13px;font-weight:600;color:var(--slate);margin-left:3px;letter-spacing:0}
+  .target{font-size:10.5px;color:var(--slate);margin-top:2px;font-variant-numeric:tabular-nums}
+  .kpi-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:7px}
+  .delta{font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .delta small{font-weight:500;color:var(--slate);margin-left:4px}
+  .spark{display:block}
+
+  .compact .kpi{padding:9px 11px 9px 15px}
+  .compact .kpi-value{font-size:clamp(19px,3.2vw,26px);margin:3px 0 0}
+  .compact .target,.compact .spark{display:none}
+
+  .nodata .kpi-value{color:var(--slate);font-weight:600;font-size:18px;letter-spacing:0}
+
+  .msg{padding:22px 18px;text-align:center;color:var(--slate);font-size:12.5px;line-height:1.55}
+  .msg strong{display:block;color:var(--ink);font-size:13px;font-weight:700;margin-bottom:5px}
+  .msg button{margin-top:11px;font:inherit;font-size:12.5px;font-weight:600;padding:6px 15px;
+              border-radius:2px;cursor:pointer;border:1px solid var(--sel);background:var(--sel);color:#fff}
+  .skel{height:86px;background:linear-gradient(90deg,#F2F5F6,#E9EEF0,#F2F5F6);border-radius:2px}
+  @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="root"><div class="grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>
+
+<script>
+"use strict";
+
+/* ---------------------------------------------------------------
+   KPI Cards — Tableau dashboard extension
+   Settings live under one key so member names never become keys.
+----------------------------------------------------------------*/
+
+const SETTINGS_KEY = "kpiCardsConfig";
+
+const DEFAULTS = {
+  worksheet: "", measure: "", category: "", dateField: "",
+  agg: "median", compare: "prior_period", comparePeriods: 4,
+  format: "number", decimals: 0, unit: "", prefix: "",
+  density: "standard", sort: "worst", maxCards: 12, hideNull: false,
+  showSpark: true, showTarget: true, showRail: true, showBadge: true, colorVal: true,
+  clickFilter: true,
+  defaults: { dir: "lower", good: 7, warn: 14 },
+  overrides: {}                 // { "MRI": { dir, good, warn }, ... }
+};
+
+let cfg = { ...DEFAULTS };
+let selected = null;
+let listeners = [];
+
+/* ---------- boot ---------- */
+
+tableau.extensions.initializeAsync({ configure: openConfig }).then(() => {
+  loadSettings();
+  tableau.extensions.settings.addEventListener(
+    tableau.TableauEventType.SettingsChanged, () => { loadSettings(); wire(); refresh(); }
+  );
+  wire();
+  refresh();
+}).catch(err => fail("Could not start", err.message));
+
+function loadSettings() {
+  const raw = tableau.extensions.settings.get(SETTINGS_KEY);
+  cfg = raw ? { ...DEFAULTS, ...JSON.parse(raw) } : { ...DEFAULTS };
+  cfg.defaults  = { ...DEFAULTS.defaults, ...(cfg.defaults || {}) };
+  cfg.overrides = cfg.overrides || {};
+}
+
+function openConfig() {
+  return tableau.extensions.ui
+    .displayDialogAsync("./configure.html", JSON.stringify(cfg), { height: 660, width: 580 })
+    .then(() => { loadSettings(); wire(); refresh(); })
+    .catch(err => {
+      // Closing with the X is a normal outcome, not an error worth surfacing.
+      if (err.errorCode !== tableau.ErrorCodes.DialogClosedByUser) console.error(err);
+    });
+}
+
+/* ---------- keep in step with the dashboard ---------- */
+
+function wire() {
+  listeners.forEach(unregister => unregister());
+  listeners = [];
+  const ws = sourceSheet();
+  if (!ws) return;
+  [tableau.TableauEventType.FilterChanged,
+   tableau.TableauEventType.SummaryDataChanged,
+   tableau.TableauEventType.MarkSelectionChanged].forEach(evt => {
+    listeners.push(ws.addEventListener(evt, debounce(refresh, 250)));
+  });
+}
+
+function sourceSheet() {
+  const sheets = tableau.extensions.dashboardContent.dashboard.worksheets;
+  return sheets.find(w => w.name === cfg.worksheet) || null;
+}
+
+function debounce(fn, ms) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+/* ---------- read data ---------- */
+
+async function readRows(ws) {
+  // Paged reader — the older getSummaryDataAsync silently truncates on wide marks tables.
+  const reader = await ws.getSummaryDataReaderAsync(undefined, { ignoreSelection: true });
+  const rows = [];
+  let columns = null;
+  try {
+    for (let p = 0; p < reader.pageCount; p++) {
+      const page = await reader.getPageAsync(p);
+      columns = columns || page.columns;
+      rows.push(...page.data);
+    }
+  } finally {
+    await reader.releaseAsync();
+  }
+  return { columns, rows };
+}
+
+function colIndex(columns, fieldName) {
+  const c = columns.find(x => x.fieldName === fieldName);
+  return c ? c.index : -1;
+}
+
+function aggregate(values, how) {
+  if (!values.length) return null;
+  const v = values.slice().sort((a, b) => a - b);
+  switch (how) {
+    case "sum": return v.reduce((a, b) => a + b, 0);
+    case "avg": return v.reduce((a, b) => a + b, 0) / v.length;
+    case "min": return v[0];
+    case "max": return v[v.length - 1];
+    case "last": return values[values.length - 1];
+    default: {
+      const m = Math.floor(v.length / 2);
+      return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+    }
+  }
+}
+
+/* Build one card model per category member. */
+function shape({ columns, rows }) {
+  const mi = colIndex(columns, cfg.measure);
+  const ci = cfg.category ? colIndex(columns, cfg.category) : -1;
+  const di = cfg.dateField ? colIndex(columns, cfg.dateField) : -1;
+  if (mi < 0) throw new Error(`Measure "${cfg.measure}" is not on this worksheet.`);
+
+  const groups = new Map();
+  for (const r of rows) {
+    const key = ci >= 0 ? String(r[ci].formattedValue) : (cfg.measure || "Total");
+    if (!groups.has(key)) groups.set(key, []);
+    const num = Number(r[mi].nativeValue);
+    groups.get(key).push({
+      v: Number.isFinite(num) ? num : null,
+      t: di >= 0 ? new Date(r[di].nativeValue).getTime() : null
+    });
+  }
+
+  const out = [];
+  for (const [name, pts] of groups) {
+    const valid = pts.filter(p => p.v !== null);
+    if (!valid.length) { out.push({ name, v: null, prior: null, trend: [] }); continue; }
+
+    let trend = [], current, prior = null;
+    if (di >= 0) {
+      const byDate = new Map();
+      valid.forEach(p => {
+        if (!byDate.has(p.t)) byDate.set(p.t, []);
+        byDate.get(p.t).push(p.v);
+      });
+      const dates = [...byDate.keys()].sort((a, b) => a - b);
+      trend = dates.map(d => aggregate(byDate.get(d), cfg.agg));
+      current = trend[trend.length - 1];
+      const window = trend.slice(Math.max(0, trend.length - 1 - cfg.comparePeriods), trend.length - 1);
+      prior = window.length ? aggregate(window, "avg") : null;
+      trend = trend.slice(-12);
+    } else {
+      current = aggregate(valid.map(p => p.v), cfg.agg);
+    }
+    out.push({ name, v: current, prior, trend });
+  }
+
+  let cards = out;
+  if (cfg.hideNull) cards = cards.filter(c => c.v !== null);
+  cards.sort(sorter);
+  return cards.slice(0, cfg.maxCards);
+}
+
+function sorter(a, b) {
+  switch (cfg.sort) {
+    case "alpha": return a.name.localeCompare(b.name);
+    case "value": return (b.v ?? -Infinity) - (a.v ?? -Infinity);
+    case "source": return 0;
+    default:      // worst band first, then furthest from target
+      return bandOf(b).k - bandOf(a).k || distance(b) - distance(a);
+  }
+}
+function distance(c) {
+  if (c.v === null) return -Infinity;
+  const e = bandsFor(c.name);
+  return e.dir === "lower" ? c.v - e.good : e.good - c.v;
+}
+
+/* ---------- thresholds ---------- */
+
+function bandsFor(name) {
+  const o = cfg.overrides[name];
+  return o ? { dir: o.dir, good: Number(o.good), warn: Number(o.warn), custom: true }
+           : { ...cfg.defaults, good: Number(cfg.defaults.good), warn: Number(cfg.defaults.warn), custom: false };
+}
+function bandOf(card) {
+  if (card.v === null) return { c: "var(--slate)", k: -1 };
+  const e = bandsFor(card.name);
+  if (e.dir === "lower")
+    return card.v < e.good ? { c: "var(--good)", k: 0 }
+         : card.v < e.warn ? { c: "var(--warn)", k: 1 }
+         : { c: "var(--bad)", k: 2 };
+  return card.v >= e.warn ? { c: "var(--good)", k: 0 }
+       : card.v >= e.good ? { c: "var(--warn)", k: 1 }
+       : { c: "var(--bad)", k: 2 };
+}
+
+/* ---------- format ---------- */
+
+function fmt(n) {
+  if (n === null || n === undefined) return "—";
+  const d = Number(cfg.decimals);
+  if (cfg.format === "percent") return (n * 100).toFixed(d) + "%";
+  if (cfg.format === "abbrev") {
+    const a = Math.abs(n);
+    const [div, suf] = a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : [1, ""];
+    return (n / div).toFixed(a >= 1e3 ? 1 : d) + suf;
+  }
+  const s = n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+  return cfg.format === "currency" ? "$" + s : s;
+}
+
+/* ---------- render ---------- */
+
+async function refresh() {
+  const ws = sourceSheet();
+  if (!ws || !cfg.measure) return fail("Not configured yet",
+    "Pick a worksheet and a measure to show cards.", true);
+  try {
+    const cards = shape(await readRows(ws));
+    if (!cards.length) return fail("No rows returned",
+      "The source worksheet came back empty. Check the dashboard filters.", true);
+    draw(cards);
+  } catch (e) {
+    fail("Could not read the worksheet", e.message, true);
+  }
+}
+
+function draw(cards) {
+  const root = document.getElementById("root");
+  root.innerHTML = `<div class="grid${cfg.density === "compact" ? " compact" : ""}">
+    ${cards.map(card).join("")}</div>`;
+  if (cfg.clickFilter && cfg.category) {
+    root.querySelectorAll(".kpi[data-member]").forEach(el =>
+      el.addEventListener("click", () => pick(el.dataset.member, el)));
+  }
+}
+
+function card(c) {
+  const e = bandsFor(c.name), b = bandOf(c);
+  const clickable = cfg.clickFilter && cfg.category;
+  const tag = clickable ? "button" : "div";
+  const label = esc(c.name);
+
+  if (c.v === null) {
+    return `<${tag} class="kpi static nodata">
+      <div class="kpi-label">${label}</div>
+      <div class="kpi-value">No data</div>
+      <div class="target">No rows in the current filter context</div></${tag}>`;
+  }
+
+  const badge = e.custom && cfg.showBadge ? `<span class="cust">CUSTOM</span>` : "";
+  const vcol  = cfg.colorVal ? b.c : "var(--ink)";
+  const unit  = cfg.unit ? `<span class="kpi-unit">${esc(cfg.unit)}</span>` : "";
+  const tgt   = cfg.showTarget
+    ? `<div class="target">Target ${e.dir === "lower" ? "&lt;" : "&ge;"} ${fmt(e.good)} ${esc(cfg.unit)}</div>` : "";
+
+  let delta = "";
+  if (c.prior !== null && Number.isFinite(c.prior)) {
+    const diff = c.v - c.prior;
+    const flat = Math.abs(diff) < Math.abs(c.prior) * 0.001;
+    const better = e.dir === "lower" ? diff < 0 : diff > 0;
+    const col = flat ? "var(--slate)" : better ? "var(--good)" : "var(--bad)";
+    const arrow = flat ? "→" : diff > 0 ? "▲" : "▼";
+    delta = `<span class="delta" style="color:${col}">${arrow} ${fmt(Math.abs(diff))}
+      <small>vs prior ${cfg.comparePeriods}</small></span>`;
+  }
+
+  return `<${tag} class="kpi" style="color:${b.c}" ${clickable ? `aria-pressed="false" data-member="${esc(c.name)}"` : ""}
+      title="${label}: ${fmt(c.v)} ${esc(cfg.unit)} — target ${e.dir === "lower" ? "under" : "at least"} ${fmt(e.good)}">
+    ${rail(c, e)}
+    <div class="kpi-label">${label}${badge}</div>
+    <div class="kpi-value" style="color:${vcol}">${fmt(c.v)}${unit}</div>
+    ${tgt}
+    <div class="kpi-foot">${delta}${spark(c.trend, b.c)}</div>
+  </${tag}>`;
+}
+
+/* Rail is scaled to each card's own bands, so cards with different
+   thresholds stay comparable at a glance. */
+function rail(c, e) {
+  if (!cfg.showRail) return "";
+  const max = Math.max(e.warn * 1.4, c.v * 1.05, e.good * 1.4) || 1;
+  const p = x => Math.max(0, Math.min(100, (x / max) * 100));
+  return `<div class="rail">
+    <span class="fill" style="height:${p(c.v)}%"></span>
+    <span class="edge" style="bottom:${p(e.good)}%"></span>
+    <span class="edge" style="bottom:${p(e.warn)}%"></span>
+    <span class="tick" style="bottom:calc(${p(c.v)}% - 1px)"></span></div>`;
+}
+
+function spark(vals, color) {
+  const pts = (vals || []).filter(Number.isFinite);
+  if (!cfg.showSpark || pts.length < 2) return "";
+  const w = 64, h = 20, pad = 2;
+  const mn = Math.min(...pts), mx = Math.max(...pts), rg = (mx - mn) || 1;
+  const xy = pts.map((d, i) => [pad + i * (w - 2 * pad) / (pts.length - 1),
+                                h - pad - ((d - mn) / rg) * (h - 2 * pad)]);
+  const last = xy[xy.length - 1];
+  return `<svg class="spark" width="${w}" height="${h}" aria-hidden="true">
+    <path d="M${xy.map(q => q[0].toFixed(1) + " " + q[1].toFixed(1)).join(" L")}"
+      fill="none" stroke="${color}" stroke-width="1.4" stroke-linejoin="round"
+      stroke-linecap="round" opacity=".62"/>
+    <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2" fill="${color}"/></svg>`;
+}
+
+/* ---------- click to filter ---------- */
+
+async function pick(member, el) {
+  const on = selected !== member;
+  document.querySelectorAll(".kpi[data-member]").forEach(k => k.setAttribute("aria-pressed", "false"));
+  selected = on ? member : null;
+  if (on) el.setAttribute("aria-pressed", "true");
+
+  const sheets = tableau.extensions.dashboardContent.dashboard.worksheets;
+  await Promise.all(sheets.map(ws =>
+    (on ? ws.applyFilterAsync(cfg.category, [member], tableau.FilterUpdateType.Replace)
+        : ws.applyFilterAsync(cfg.category, [], tableau.FilterUpdateType.All)
+    ).catch(() => { /* worksheet doesn't carry this field — expected, skip it */ })
+  ));
+}
+
+/* ---------- helpers ---------- */
+
+function fail(title, detail, configurable) {
+  document.getElementById("root").innerHTML =
+    `<div class="msg"><strong>${esc(title)}</strong>${esc(detail || "")}
+      ${configurable ? `<br><button id="cfgbtn">Configure</button>` : ""}</div>`;
+  const b = document.getElementById("cfgbtn");
+  if (b) b.addEventListener("click", openConfig);
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, m =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+</script>
+</body>
+</html>
